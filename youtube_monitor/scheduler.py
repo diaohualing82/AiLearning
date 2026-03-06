@@ -14,18 +14,42 @@ import logging
 import sys
 from datetime import date, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Callable
 
 logger = logging.getLogger(__name__)
 
+# Optional callback for streaming log lines to web clients
+_log_callback: Optional[Callable[[str, str], None]] = None
 
-def run_pipeline(config: dict, force_date: Optional[str] = None):
+
+def set_log_callback(cb: Callable[[str, str], None]):
+    """Register a callback(level, message) for real-time log streaming."""
+    global _log_callback
+    _log_callback = cb
+
+
+def _log(level: str, message: str):
+    getattr(logger, level.lower(), logger.info)(message)
+    if _log_callback:
+        try:
+            _log_callback(level, message)
+        except Exception:
+            pass
+    # Also persist to DB
+    try:
+        import database as db
+        db.add_log(level.upper(), message)
+    except Exception:
+        pass
+
+
+def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
     """
     Execute the full monitoring pipeline for all enabled channels.
 
     Args:
         config: Application configuration dict
-        force_date: Override date string (YYYYMMDD) for testing
+        progress_callback: Optional callback(channel_name, video_title, status)
     """
     import database as db
     from video_fetcher import fetch_recent_videos
@@ -40,10 +64,10 @@ def run_pipeline(config: dict, force_date: Optional[str] = None):
 
     channels = db.get_enabled_channels()
     if not channels:
-        logger.warning("No channels configured. Use 'python main.py add <url>' to add channels.")
+        _log("WARNING", "No channels configured.")
         return
 
-    logger.info(f"Starting pipeline for {len(channels)} channel(s) | {report_date}")
+    _log("INFO", f"Pipeline started | {len(channels)} channel(s) | {report_date}")
 
     total_videos = 0
     total_success = 0
@@ -54,41 +78,41 @@ def run_pipeline(config: dict, force_date: Optional[str] = None):
         channel_url = channel["channel_url"]
         channel_db_id = channel["id"]
 
-        logger.info(f"\n{'='*60}")
-        logger.info(f"Channel: {channel_name} ({channel_url})")
-        logger.info(f"{'='*60}")
+        _log("INFO", f"{'='*50}")
+        _log("INFO", f"Channel: {channel_name}")
+        _log("INFO", f"URL: {channel_url}")
 
         try:
             videos = fetch_recent_videos(channel_url, days_back=days_back, max_videos=max_videos)
         except Exception as e:
-            logger.error(f"Failed to fetch videos for {channel_name}: {e}")
+            _log("ERROR", f"Failed to fetch videos for {channel_name}: {e}")
             continue
 
         if not videos:
-            logger.info(f"No new videos found for {channel_name}")
+            _log("INFO", f"No new videos found for {channel_name}")
             continue
 
         # Filter already processed videos
         new_videos = [v for v in videos if not db.is_video_processed(v["id"])]
         skipped = len(videos) - len(new_videos)
         if skipped:
-            logger.info(f"Skipping {skipped} already-processed video(s)")
+            _log("INFO", f"Skipping {skipped} already-processed video(s)")
 
         if not new_videos:
-            logger.info("All videos already processed.")
+            _log("INFO", "All videos already processed.")
             continue
 
-        logger.info(f"Processing {len(new_videos)} new video(s)...")
+        _log("INFO", f"Processing {len(new_videos)} new video(s)...")
 
         channel_video_results = []
+        channel_docx_path = ""
 
         for video in new_videos:
             video_id = video["id"]
             title = video["title"]
             total_videos += 1
 
-            logger.info(f"\n  Video: {title}")
-            logger.info(f"  URL: {video['url']}")
+            _log("INFO", f"  ▶ {title}")
 
             transcript_method = "no_content"
             summary_text = ""
@@ -98,23 +122,29 @@ def run_pipeline(config: dict, force_date: Optional[str] = None):
                 transcript, transcript_method = extract_transcript(
                     video_id, video["url"], config
                 )
+                _log("INFO", f"    Transcript: {transcript_method} ({len(transcript)} chars)")
                 summary_text = summarize(transcript, title, config)
                 status = "success"
                 total_success += 1
-                logger.info(f"  ✓ Done [{transcript_method}]")
+                _log("INFO", f"    ✓ Summary generated")
 
             except RuntimeError as e:
-                # All transcript methods failed
-                logger.warning(f"  ✗ No transcript: {e}")
+                _log("WARNING", f"    ✗ No transcript: {e}")
                 status = "no_content"
                 total_failed += 1
 
             except Exception as e:
-                logger.error(f"  ✗ Processing error: {e}")
+                _log("ERROR", f"    ✗ Error: {e}")
                 status = "failed"
                 total_failed += 1
 
-            # Record in DB
+            if progress_callback:
+                try:
+                    progress_callback(channel_name, title, status)
+                except Exception:
+                    pass
+
+            # Record in DB with full metadata
             db.mark_video_processed(
                 video_id=video_id,
                 channel_db_id=channel_db_id,
@@ -122,13 +152,25 @@ def run_pipeline(config: dict, force_date: Optional[str] = None):
                 upload_date=video.get("upload_date", ""),
                 transcript_method=transcript_method,
                 status=status,
+                duration=video.get("duration", 0),
+                view_count=video.get("view_count", 0),
+                like_count=video.get("like_count", 0),
+                comment_count=video.get("comment_count", 0),
+                thumbnail_url=video.get("thumbnail_url", ""),
+                video_url=video.get("url", ""),
+                description=video.get("description", "")[:500],
+                summary=summary_text,
             )
 
             channel_video_results.append({
                 "title": title,
-                "url": video["url"],
+                "url": video.get("url", ""),
                 "upload_date": video.get("upload_date", ""),
                 "duration": video.get("duration", 0),
+                "view_count": video.get("view_count", 0),
+                "like_count": video.get("like_count", 0),
+                "comment_count": video.get("comment_count", 0),
+                "thumbnail_url": video.get("thumbnail_url", ""),
                 "transcript_method": transcript_method,
                 "summary": summary_text,
                 "status": status,
@@ -137,20 +179,32 @@ def run_pipeline(config: dict, force_date: Optional[str] = None):
         # Generate DOCX report for this channel
         if channel_video_results:
             try:
-                doc_path = generate_channel_report(
+                channel_docx_path = generate_channel_report(
                     channel_name=channel_name,
                     videos=channel_video_results,
                     output_dir=output_dir,
                     report_date=report_date,
                 )
-                logger.info(f"\n  Report saved: {doc_path}")
-            except Exception as e:
-                logger.error(f"  Failed to generate report for {channel_name}: {e}")
+                _log("INFO", f"  Report saved: {channel_docx_path}")
 
-    logger.info(f"\n{'='*60}")
-    logger.info(f"Pipeline complete: {total_success} succeeded, {total_failed} failed, {total_videos} total")
-    logger.info(f"Reports saved to: {output_dir}")
-    logger.info(f"{'='*60}\n")
+                # Update docx_path for all videos in this batch
+                import database as db2
+                for v_result in channel_video_results:
+                    try:
+                        with db2.get_connection() as conn:
+                            conn.execute(
+                                "UPDATE processed_videos SET docx_path=? WHERE video_id=?",
+                                (channel_docx_path, v_result.get("url", "").split("v=")[-1])
+                            )
+                    except Exception:
+                        pass
+
+            except Exception as e:
+                _log("ERROR", f"  Failed to generate report for {channel_name}: {e}")
+
+    _log("INFO", f"{'='*50}")
+    _log("INFO", f"Pipeline complete: {total_success} succeeded, {total_failed} failed out of {total_videos} total")
+    _log("INFO", f"Reports saved to: {output_dir}")
 
 
 def start_scheduler(config: dict):
@@ -177,12 +231,11 @@ def start_scheduler(config: dict):
     )
 
     next_run = scheduler.get_jobs()[0].next_run_time if scheduler.get_jobs() else "unknown"
-    logger.info(f"Scheduler started. Daily run at {schedule_time} (Asia/Shanghai)")
-    logger.info(f"Next run: {next_run}")
-    logger.info("Press Ctrl+C to stop.")
+    _log("INFO", f"Scheduler started. Daily run at {schedule_time} (Asia/Shanghai)")
+    _log("INFO", f"Next run: {next_run}")
 
     try:
         scheduler.start()
     except KeyboardInterrupt:
-        logger.info("Scheduler stopped by user.")
+        _log("INFO", "Scheduler stopped by user.")
         scheduler.shutdown()

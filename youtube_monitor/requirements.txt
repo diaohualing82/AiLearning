@@ -33,6 +33,17 @@ requests>=2.31.0
 # WebSocket client (used by some 火山引擎 services)
 websocket-client>=1.7.0
 
+# ── Web GUI (NEW) ──────────────────────────────────────────────────────────
+
+# FastAPI web framework
+fastapi>=0.110.0
+
+# ASGI server (runs FastAPI)
+uvicorn[standard]>=0.27.0
+
+# Serve static files
+aiofiles>=23.0.0
+
 # NOTE: ffmpeg is a system dependency (not a Python package).
 # Install it separately:
 #   Ubuntu/Debian: sudo apt install ffmpeg

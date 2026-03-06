@@ -9,6 +9,7 @@ Usage:
   python main.py run                         Run pipeline now (manual)
   python main.py start                       Start daily scheduler (daemon)
   python main.py config                      Show current configuration
+  python main.py web                         Start web GUI server
 """
 
 import logging
@@ -144,6 +145,45 @@ def show_config(ctx):
     display["apis"] = apis
 
     click.echo(yaml.dump(display, default_flow_style=False, allow_unicode=True))
+
+
+@cli.command()
+@click.option("--host", default="127.0.0.1", help="Host to bind (use 0.0.0.0 for LAN access)")
+@click.option("--port", default=8080, help="Port to listen on")
+@click.option("--open-browser", is_flag=True, default=True, help="Open browser automatically")
+@click.pass_context
+def web(ctx, host, port, open_browser):
+    """Start the Web GUI server and open in browser.
+
+    Access the dashboard at: http://localhost:8080
+    """
+    import threading
+    import webbrowser
+    import time
+
+    try:
+        import uvicorn
+    except ImportError:
+        click.echo("ERROR: uvicorn not installed. Run: pip install uvicorn", err=True)
+        sys.exit(1)
+
+    url = f"http://{'localhost' if host == '127.0.0.1' else host}:{port}"
+    click.echo(f"Starting Web GUI...")
+    click.echo(f"  Dashboard: {url}")
+    click.echo("  Press Ctrl+C to stop.\n")
+
+    if open_browser:
+        def _open():
+            time.sleep(1.5)
+            webbrowser.open(url)
+        threading.Thread(target=_open, daemon=True).start()
+
+    uvicorn.run(
+        "web_server:app",
+        host=host,
+        port=port,
+        log_level="warning",
+    )
 
 
 if __name__ == "__main__":

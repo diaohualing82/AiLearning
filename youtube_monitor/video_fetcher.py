@@ -64,13 +64,27 @@ def fetch_recent_videos(channel_url: str, days_back: int = 1, max_videos: int = 
             if not url.startswith("http"):
                 url = f"https://www.youtube.com/watch?v={video_id}"
 
+            # Best thumbnail: pick highest resolution available
+            thumbnails = entry.get("thumbnails") or []
+            thumbnail_url = ""
+            if thumbnails:
+                thumbnail_url = thumbnails[-1].get("url", "")
+            elif entry.get("thumbnail"):
+                thumbnail_url = entry.get("thumbnail", "")
+            if not thumbnail_url and video_id:
+                thumbnail_url = f"https://img.youtube.com/vi/{video_id}/mqdefault.jpg"
+
             videos.append({
                 "id": video_id,
                 "title": entry.get("title", "Unknown Title"),
                 "upload_date": upload_date,
                 "url": url,
-                "duration": entry.get("duration", 0),
+                "duration": entry.get("duration") or 0,
                 "description": entry.get("description", ""),
+                "view_count": entry.get("view_count") or 0,
+                "like_count": entry.get("like_count") or 0,
+                "comment_count": entry.get("comment_count") or 0,
+                "thumbnail_url": thumbnail_url,
             })
 
     logger.info(f"Found {len(videos)} new video(s) from {channel_url}")
@@ -88,14 +102,23 @@ def get_video_metadata(video_url: str) -> Optional[dict]:
     with YoutubeDL(ydl_opts) as ydl:
         try:
             info = ydl.extract_info(video_url, download=False)
+            video_id = info.get("id", "")
+            thumbnails = info.get("thumbnails") or []
+            thumbnail_url = thumbnails[-1].get("url", "") if thumbnails else info.get("thumbnail", "")
+            if not thumbnail_url and video_id:
+                thumbnail_url = f"https://img.youtube.com/vi/{video_id}/mqdefault.jpg"
             return {
-                "id": info.get("id"),
+                "id": video_id,
                 "title": info.get("title"),
                 "upload_date": info.get("upload_date"),
-                "duration": info.get("duration", 0),
+                "duration": info.get("duration") or 0,
                 "description": info.get("description", ""),
                 "uploader": info.get("uploader", ""),
-                "view_count": info.get("view_count", 0),
+                "uploader_url": info.get("uploader_url", ""),
+                "view_count": info.get("view_count") or 0,
+                "like_count": info.get("like_count") or 0,
+                "comment_count": info.get("comment_count") or 0,
+                "thumbnail_url": thumbnail_url,
                 "url": video_url,
             }
         except Exception as e:
