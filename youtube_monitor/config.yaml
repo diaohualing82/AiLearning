@@ -1,0 +1,45 @@
+# YouTube Channel Monitor Configuration
+# Copy this file and fill in your API keys
+
+# Directory where DOCX reports will be saved
+# Supports ~ for home directory and absolute paths
+output_dir: ~/youtube_monitor_reports
+
+# Daily run time (24-hour format HH:MM)
+schedule_time: "08:00"
+
+# Preferred transcript language (zh, en, ja, ko, etc.)
+# System will fallback to English if Chinese not available
+language: "zh"
+
+# Language for AI-generated summaries (always Chinese recommended)
+summary_language: "zh"
+
+# API Keys
+apis:
+  # Deepseek API (primary summarizer) — https://platform.deepseek.com
+  deepseek_api_key: ""
+
+  # Gemini API (audio transcription + fallback summarizer) — https://ai.google.dev
+  gemini_api_key: ""
+
+  # 火山引擎 (Volcano Engine) ASR — https://www.volcengine.com
+  # Get these from your Volcengine console → Speech Recognition
+  volc_access_key: ""
+  volc_secret_key: ""
+  volc_app_id: ""       # AppID from Volcengine Speech console
+  volc_cluster: "volcano_asr"  # ASR cluster name
+
+# Transcript extraction settings
+transcript:
+  # Max characters to send to AI for summarization (Deepseek supports 128K context)
+  max_chars_for_summary: 12000
+  # Temp directory for downloaded audio files (cleaned up after each video)
+  temp_audio_dir: "/tmp/youtube_monitor_audio"
+
+# Video fetch settings
+fetch:
+  # How many days back to look for videos (1 = today and yesterday)
+  days_back: 1
+  # Max videos per channel per run (0 = no limit)
+  max_videos_per_channel: 20

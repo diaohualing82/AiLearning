@@ -1,0 +1,42 @@
+# YouTube Channel Monitor — Dependencies
+
+# YouTube video discovery and audio download (no API key required)
+yt-dlp>=2024.1.0
+
+# YouTube subtitle/transcript extraction (free, no API key)
+youtube-transcript-api>=0.6.0
+
+# AI summarization via Deepseek (OpenAI-compatible API)
+openai>=1.0.0
+
+# Gemini API — audio transcription + fallback summarizer
+google-genai>=0.5.0
+
+# 火山引擎 (Volcano Engine) SDK — Chinese ASR
+volcengine>=1.0.102
+
+# DOCX report generation
+python-docx>=1.1.0
+
+# Daily job scheduling
+APScheduler>=3.10.0
+
+# Configuration file parsing
+PyYAML>=6.0
+
+# CLI framework
+click>=8.1.0
+
+# HTTP requests (for 火山引擎 ASR REST calls)
+requests>=2.31.0
+
+# WebSocket client (used by some 火山引擎 services)
+websocket-client>=1.7.0
+
+# NOTE: ffmpeg is a system dependency (not a Python package).
+# Install it separately:
+#   Ubuntu/Debian: sudo apt install ffmpeg
+#   macOS:         brew install ffmpeg
+#   Windows:       https://ffmpeg.org/download.html
+# ffmpeg is only needed when audio download fallback is triggered
+# (i.e., when youtube-transcript-api fails to find subtitles).
