@@ -346,11 +346,38 @@
                   <span :class="statusTag(v.status)" class="text-xs px-2 py-0.5 rounded-full" x-text="statusLabel(v.status)"></span>
                 </td>
                 <td class="text-center">
-                  <button @click="showSummary(v)"
-                          x-show="v.summary"
-                          class="text-xs px-2 py-1 rounded bg-purple-900 hover:bg-purple-800 text-purple-300 transition">
-                    摘要
-                  </button>
+                  <div class="flex items-center justify-center gap-1">
+                    <button @click="parseVideo(v)"
+                            :disabled="parsingVideoId === videoActionId(v)"
+                            class="text-xs px-2 py-1 rounded bg-blue-900 hover:bg-blue-800 text-blue-300 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                      <span x-text="parsingVideoId === videoActionId(v) ? '解析中' : '解析'"></span>
+                    </button>
+                    <button @click="transcribeAudio(v)"
+                            :disabled="transcribingVideoId === videoActionId(v)"
+                            class="text-xs px-2 py-1 rounded bg-amber-900 hover:bg-amber-800 text-amber-300 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                      <span x-text="transcribingVideoId === videoActionId(v) ? '识别中' : '音频识别'"></span>
+                    </button>
+                    <button @click="showSummary(v)"
+                            x-show="v.summary"
+                            class="text-xs px-2 py-1 rounded bg-purple-900 hover:bg-purple-800 text-purple-300 transition">
+                      摘要
+                    </button>
+                    <button @click="openContentPage(v)"
+                            x-show="(v.content_length || 0) > 0 || v.summary"
+                            class="text-xs px-2 py-1 rounded bg-emerald-900 hover:bg-emerald-800 text-emerald-300 transition">
+                      内容
+                    </button>
+                  </div>
+                  <div x-show="v.local_audio_path" class="mt-1 flex items-center justify-center">
+                    <button @click="openAudioPath(v)"
+                            class="text-[11px] px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition">
+                      查看音频
+                    </button>
+                  </div>
+                  <div x-show="v.local_audio_path"
+                       class="mt-1 text-[10px] text-gray-500 max-w-[240px] truncate mx-auto"
+                       :title="v.local_audio_path"
+                       x-text="v.local_audio_path"></div>
                 </td>
               </tr>
             </template>
@@ -364,6 +391,45 @@
           <button @click="videosPage++; loadVideos()" :disabled="(videosPage+1)*videoLimit >= videoTotal"
                   class="text-xs px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 disabled:opacity-40">下一页</button>
         </div>
+      </div>
+    </div>
+
+    <div x-show="page==='content'" x-cloak>
+      <div class="card p-5" x-show="contentLoading">
+        <div class="flex items-center justify-center py-10 text-sm text-gray-400">内容加载中...</div>
+      </div>
+      <div class="space-y-5" x-show="!contentLoading && contentDetail.video_id">
+        <div class="card p-5">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <div class="text-lg text-white font-semibold" x-text="contentDetail.title || '未命名视频'"></div>
+              <div class="text-xs text-gray-500 mt-1" x-text="contentDetail.channel_name || ''"></div>
+              <div class="text-xs text-gray-400 mt-2">
+                <span x-text="'识别方式：' + methodLabel(contentDetail.transcript_method)"></span>
+                <span class="ml-4" x-text="'状态：' + statusLabel(contentDetail.status)"></span>
+                <span class="ml-4" x-text="'内容长度：' + formatNum(contentDetail.content_length || 0)"></span>
+              </div>
+            </div>
+            <a :href="contentDetail.video_url" target="_blank"
+               class="text-xs px-3 py-1.5 rounded bg-blue-900 hover:bg-blue-800 text-blue-300 transition">
+              打开视频
+            </a>
+          </div>
+          <div x-show="contentDetail.local_audio_path" class="mt-4 text-xs text-gray-500 break-all" x-text="'音频路径：' + contentDetail.local_audio_path"></div>
+          <div x-show="contentDetail.error_message" class="mt-2 text-xs text-red-400 break-all" x-text="'错误信息：' + contentDetail.error_message"></div>
+        </div>
+        <div class="card p-5" x-show="contentDetail.summary">
+          <h3 class="text-sm font-semibold text-white mb-3">摘要</h3>
+          <div class="text-sm text-gray-300 whitespace-pre-wrap leading-relaxed" x-text="contentDetail.summary"></div>
+        </div>
+        <div class="card p-5">
+          <h3 class="text-sm font-semibold text-white mb-3">识别内容</h3>
+          <div x-show="!contentDetail.transcript_text" class="text-xs text-gray-500">暂无识别内容</div>
+          <div x-show="contentDetail.transcript_text" class="text-sm text-gray-300 whitespace-pre-wrap leading-relaxed" x-text="contentDetail.transcript_text"></div>
+        </div>
+      </div>
+      <div class="card p-5" x-show="!contentLoading && !contentDetail.video_id">
+        <div class="text-sm text-gray-500 text-center py-8">请选择视频后查看内容</div>
       </div>
     </div>
 
@@ -416,17 +482,24 @@
             <div :class="['w-2 h-2 rounded-full', sseConnected ? 'bg-green-400' : 'bg-red-400']"></div>
             <span class="text-xs text-gray-500" x-text="sseConnected ? '已连接' : '未连接'"></span>
           </div>
-          <button @click="clearLogs()" class="text-xs text-gray-400 hover:text-red-400">清空显示</button>
+          <div class="flex items-center gap-4">
+            <button @click="logOnlyClientErrors = !logOnlyClientErrors"
+                    :class="logOnlyClientErrors ? 'text-red-300' : 'text-gray-400'"
+                    class="text-xs hover:text-red-400">
+              前端异常
+            </button>
+            <button @click="clearLogs()" class="text-xs text-gray-400 hover:text-red-400">清空显示</button>
+          </div>
         </div>
         <div id="logContainer" class="bg-black rounded-lg p-4 h-[500px] overflow-y-auto scrollbar font-mono text-xs space-y-0.5">
-          <template x-for="(log, i) in displayLogs" :key="i">
+          <template x-for="(log, i) in filteredLogs()" :key="i">
             <div :class="['log-line', 'log-' + log.level]">
               <span class="text-gray-600" x-text="log.time || log.created_at?.slice(11,19) || ''"></span>
               <span class="text-gray-500 ml-1" x-text="'['+log.level+']'"></span>
               <span class="ml-2" x-text="log.message"></span>
             </div>
           </template>
-          <div x-show="displayLogs.length===0" class="text-gray-600 text-center py-10">暂无日志</div>
+          <div x-show="filteredLogs().length===0" class="text-gray-600 text-center py-10">暂无日志</div>
         </div>
       </div>
     </div>
@@ -494,6 +567,19 @@
                 <input x-model="configForm.volc_app_id" placeholder="App ID..." />
               </div>
             </div>
+            <div class="border-t border-gray-800 pt-4">
+              <div class="text-xs text-gray-400 mb-3">阿里云百炼 ASR（实时识别，可选）</div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="text-xs text-gray-500 block mb-1">API Key</label>
+                  <input x-model="configForm.bailian_api_key" type="password" placeholder="sk-..." autocomplete="off" />
+                </div>
+                <div>
+                  <label class="text-xs text-gray-500 block mb-1">模型</label>
+                  <input x-model="configForm.bailian_asr_model" placeholder="paraformer-realtime-v2" />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -507,7 +593,7 @@
           <h4 class="text-xs font-semibold text-gray-400 mb-2">使用说明</h4>
           <div class="text-xs text-gray-500 space-y-1">
             <p>• <span class="text-gray-300">不需要 YouTube API Key</span> — 使用 yt-dlp 直接解析频道</p>
-            <p>• 内容提取优先级：<span class="text-gray-300">YouTube字幕 → Gemini音频 → 火山引擎ASR</span></p>
+            <p>• 内容提取优先级：<span class="text-gray-300">YouTube字幕 → Gemini音频 → 百炼ASR → 火山引擎ASR</span></p>
             <p>• AI总结：<span class="text-gray-300">Deepseek（主）→ Gemini（备）</span>，统一输出中文</p>
             <p>• 修改配置后无需重启，下次执行自动生效</p>
           </div>
@@ -544,6 +630,32 @@
   </div>
 </div>
 
+<div x-show="audioPathModal.show" x-cloak @click.self="audioPathModal.show=false"
+     class="fixed inset-0 z-50 flex items-center justify-center modal-bg px-4">
+  <div class="card max-w-2xl w-full" @click.stop>
+    <div class="flex items-center justify-between p-5 border-b border-gray-800">
+      <h3 class="font-semibold text-white text-sm" x-text="audioPathModal.title"></h3>
+      <button @click="audioPathModal.show=false" class="text-gray-500 hover:text-white text-lg">✕</button>
+    </div>
+    <div class="p-5 space-y-3">
+      <div class="text-xs text-gray-400">完整音频路径</div>
+      <textarea x-model="audioPathModal.path"
+                readonly
+                class="w-full h-24 text-xs font-mono"></textarea>
+      <div class="flex items-center justify-end gap-2">
+        <button @click="audioPathModal.show=false"
+                class="text-xs px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 transition">
+          关闭
+        </button>
+        <button @click="copyAudioPath()"
+                class="text-xs px-3 py-1.5 rounded bg-blue-900 hover:bg-blue-800 text-blue-300 transition">
+          复制路径
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Delete Confirm Modal -->
 <div x-show="deleteModal.show" x-cloak @click.self="deleteModal.show=false"
      class="fixed inset-0 z-50 flex items-center justify-center modal-bg">
@@ -566,6 +678,7 @@ function app() {
       { id: 'dashboard', label: '概览', icon: '📊' },
       { id: 'channels',  label: '频道管理', icon: '📺' },
       { id: 'videos',    label: '视频数据', icon: '🎬' },
+      { id: 'content',   label: '内容详情', icon: '📝' },
       { id: 'reports',   label: '报告文件', icon: '📄' },
       { id: 'logs',      label: '运行日志', icon: '📋' },
       { id: 'settings',  label: '设置', icon: '⚙️' },
@@ -589,6 +702,9 @@ function app() {
     videosPage: 0,
     videosLoading: false,
     videoFilter: { channelId: '', date: '', search: '' },
+    parsingVideoId: '',
+    transcribingVideoId: '',
+    localAudioPaths: {},
 
     // Reports
     reports: [],
@@ -597,9 +713,13 @@ function app() {
     displayLogs: [],
     sseConnected: false,
     sseSource: null,
+    logOnlyClientErrors: false,
 
     // Summary modal
     summaryModal: { show: false, title: '', summary: '', url: '', view_count: 0, like_count: 0, comment_count: 0 },
+    audioPathModal: { show: false, title: '本地音频路径', path: '' },
+    contentDetail: { video_id: '', title: '', transcript_text: '', summary: '' },
+    contentLoading: false,
 
     // Pipeline
     pipelineRunning: false,
@@ -627,6 +747,19 @@ function app() {
         throw new Error(err.detail || res.statusText);
       }
       return res.json();
+    },
+
+    async reportClientError(action, err, v = null) {
+      const message = (err && err.message) ? err.message : String(err || 'unknown error');
+      try {
+        await this.api('POST', '/logs/client', {
+          level: 'ERROR',
+          action,
+          message,
+          video_id: v && v.video_id ? v.video_id : '',
+          title: v && v.title ? v.title : '',
+        });
+      } catch (_) {}
     },
 
     showToast(msg, type = 'success') {
@@ -703,10 +836,61 @@ function app() {
         params.set('limit', this.videoLimit);
         params.set('offset', this.videosPage * this.videoLimit);
         const data = await this.api('GET', `/videos?${params}`);
-        this.videos = data.items;
+        this.videos = (data.items || []).map(v => ({
+          ...v,
+          local_audio_path: this.localAudioPaths[this.videoActionId(v)] || v.local_audio_path || '',
+        }));
         this.videoTotal = data.total;
       } finally {
         this.videosLoading = false;
+      }
+    },
+
+    videoActionId(v) {
+      return String(v.video_id || v.id || '');
+    },
+
+    rememberAudioPath(v, audioPath) {
+      const actionId = this.videoActionId(v);
+      if (!actionId || !audioPath) return;
+      this.localAudioPaths[actionId] = audioPath;
+      v.local_audio_path = audioPath;
+    },
+
+    openAudioPath(v) {
+      const actionId = this.videoActionId(v);
+      const audioPath = v.local_audio_path || this.localAudioPaths[actionId] || '';
+      if (!audioPath) {
+        this.showToast('暂无音频路径', 'error');
+        return;
+      }
+      this.audioPathModal = {
+        show: true,
+        title: `${v.title || '视频'} - 本地音频路径`,
+        path: audioPath,
+      };
+    },
+
+    async copyAudioPath() {
+      const path = (this.audioPathModal.path || '').trim();
+      if (!path) {
+        this.showToast('暂无可复制路径', 'error');
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(path);
+        } else {
+          const el = document.createElement('textarea');
+          el.value = path;
+          document.body.appendChild(el);
+          el.select();
+          document.execCommand('copy');
+          document.body.removeChild(el);
+        }
+        this.showToast('路径已复制');
+      } catch (e) {
+        this.showToast('复制失败，请手动复制', 'error');
       }
     },
 
@@ -722,6 +906,112 @@ function app() {
       };
     },
 
+    async openContentPage(v) {
+      const videoId = this.videoActionId(v);
+      if (!videoId) {
+        this.showToast('无效的视频ID', 'error');
+        return;
+      }
+      this.page = 'content';
+      await this.loadContent(videoId);
+    },
+
+    async loadContent(videoId) {
+      this.contentLoading = true;
+      try {
+        const result = await this.api('GET', `/videos/content/${encodeURIComponent(videoId)}`);
+        this.contentDetail = result || { video_id: '' };
+      } catch (e) {
+        this.contentDetail = { video_id: '' };
+        this.showToast(e.message, 'error');
+        await this.reportClientError('loadContent', e);
+      } finally {
+        this.contentLoading = false;
+      }
+    },
+
+    async parseVideo(v) {
+      const actionId = this.videoActionId(v);
+      if (!actionId || this.parsingVideoId === actionId) return;
+      this.parsingVideoId = actionId;
+      try {
+        const result = await this.api('POST', '/videos/parse', {
+          video_id: v.video_id,
+          video_url: v.video_url,
+          channel_db_id: v.channel_db_id,
+          title: v.title,
+          upload_date: v.upload_date,
+          duration: v.duration,
+          view_count: v.view_count,
+          like_count: v.like_count,
+          comment_count: v.comment_count,
+          thumbnail_url: v.thumbnail_url,
+          description: v.description,
+        });
+        const msg = result.status === 'success'
+          ? `解析完成（${this.methodLabel(result.transcript_method)}）`
+          : result.audio_path
+            ? `未提取到内容，音频已保存：${result.audio_path}`
+            : '解析完成，但未提取到内容';
+        if (result.audio_path) {
+          this.rememberAudioPath(v, result.audio_path);
+        }
+        this.showToast(msg, result.status === 'failed' ? 'error' : 'success');
+        if (result.summary) {
+          v.summary = result.summary;
+        }
+        await this.loadVideos();
+      } catch (e) {
+        this.showToast(e.message, 'error');
+        await this.reportClientError('parseVideo', e, v);
+      } finally {
+        if (this.parsingVideoId === actionId) this.parsingVideoId = '';
+      }
+    },
+
+    async transcribeAudio(v) {
+      const actionId = this.videoActionId(v);
+      if (!actionId || this.transcribingVideoId === actionId) return;
+      this.transcribingVideoId = actionId;
+      try {
+        const result = await this.api('POST', '/videos/transcribe-audio', {
+          video_id: v.video_id,
+          video_url: v.video_url,
+          channel_db_id: v.channel_db_id,
+          title: v.title,
+          upload_date: v.upload_date,
+          duration: v.duration,
+          view_count: v.view_count,
+          like_count: v.like_count,
+          comment_count: v.comment_count,
+          thumbnail_url: v.thumbnail_url,
+          description: v.description,
+        });
+        if (result.status === 'success' && result.transcript_text) {
+          this.summaryModal = {
+            show: true,
+            title: `${v.title}（音频识别）`,
+            summary: result.transcript_text,
+            url: v.video_url,
+            view_count: v.view_count,
+            like_count: v.like_count,
+            comment_count: v.comment_count,
+          };
+          this.showToast(`音频识别完成（${this.methodLabel(result.transcript_method)}）`);
+        } else if (result.audio_path) {
+          this.rememberAudioPath(v, result.audio_path);
+          this.showToast(`音频已保存：${result.audio_path}`, 'error');
+        } else {
+          this.showToast('音频下载失败，请检查 ffmpeg 与网络', 'error');
+        }
+      } catch (e) {
+        this.showToast(e.message, 'error');
+        await this.reportClientError('transcribeAudio', e, v);
+      } finally {
+        if (this.transcribingVideoId === actionId) this.transcribingVideoId = '';
+      }
+    },
+
     // ── Reports ───────────────────────────────────────────────────────
 
     async loadReports() {
@@ -733,6 +1023,11 @@ function app() {
     async loadLogs() {
       const logs = await this.api('GET', '/logs?limit=500');
       this.displayLogs = logs;
+    },
+
+    filteredLogs() {
+      if (!this.logOnlyClientErrors) return this.displayLogs;
+      return this.displayLogs.filter(log => String(log.message || '').includes('[前端异常]'));
     },
 
     clearLogs() {
@@ -803,11 +1098,13 @@ function app() {
         language: cfg.language,
         days_back: cfg.days_back,
         max_videos_per_channel: cfg.max_videos_per_channel,
+        bailian_asr_model: cfg.bailian_asr_model || 'paraformer-realtime-v2',
         deepseek_api_key: '',
         gemini_api_key: '',
         volc_access_key: '',
         volc_secret_key: '',
         volc_app_id: '',
+        bailian_api_key: '',
       };
     },
 
@@ -874,6 +1171,8 @@ function app() {
       return {
         transcript_api: '字幕',
         gemini_audio: 'Gemini',
+        bailian_asr: '百炼',
+        funasr_local: 'FunASR本地',
         volcengine_asr: '火山引擎',
         no_content: '—',
       }[m] || m || '—';
@@ -883,6 +1182,8 @@ function app() {
       return {
         transcript_api: 'bg-blue-900 text-blue-300',
         gemini_audio: 'bg-purple-900 text-purple-300',
+        bailian_asr: 'bg-emerald-900 text-emerald-300',
+        funasr_local: 'bg-cyan-900 text-cyan-300',
         volcengine_asr: 'bg-orange-900 text-orange-300',
         no_content: 'bg-gray-800 text-gray-500',
       }[m] || 'bg-gray-800 text-gray-500';

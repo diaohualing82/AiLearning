@@ -15,6 +15,12 @@ google-genai>=0.5.0
 # 火山引擎 (Volcano Engine) SDK — Chinese ASR
 volcengine>=1.0.102
 
+# 阿里云百炼 ASR (Fun-ASR)
+dashscope>=1.23.6
+
+funasr>=1.1.6
+numpy<2
+
 # DOCX report generation
 python-docx>=1.1.0
 

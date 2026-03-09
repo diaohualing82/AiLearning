@@ -20,7 +20,13 @@ logger = logging.getLogger(__name__)
 
 def _seconds_to_duration(seconds: int) -> str:
     """Convert seconds to HH:MM:SS or MM:SS string."""
-    if not seconds:
+    if seconds is None:
+        return "未知"
+    try:
+        seconds = int(seconds)
+    except (TypeError, ValueError):
+        return "未知"
+    if seconds <= 0:
         return "未知"
     h = seconds // 3600
     m = (seconds % 3600) // 60

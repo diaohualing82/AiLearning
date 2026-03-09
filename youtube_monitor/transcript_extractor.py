@@ -1,9 +1,11 @@
 """
-Transcript extraction pipeline (3-tier, no local Whisper):
+Transcript extraction pipeline:
 
-  Tier 1: youtube-transcript-api  (free, fastest)
+  Tier 1: youtube-transcript-api
   Tier 2: Gemini API audio transcription
-  Tier 3: 火山引擎 ASR (best for Chinese)
+  Tier 3: 阿里云百炼 ASR
+  Tier 4: FunASR local transcription
+  Tier 5: 火山引擎 ASR
 """
 
 import logging
@@ -16,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 TRANSCRIPT_METHOD_API = "transcript_api"
 TRANSCRIPT_METHOD_GEMINI = "gemini_audio"
+TRANSCRIPT_METHOD_BAILIAN = "bailian_asr"
+TRANSCRIPT_METHOD_FUNASR = "funasr_local"
 TRANSCRIPT_METHOD_VOLC = "volcengine_asr"
 
 
@@ -35,7 +39,9 @@ def extract_transcript(video_id: str, video_url: str, config: dict) -> Tuple[str
     logger.info(f"[{video_id}] Tier 1: Trying youtube-transcript-api...")
     text = _try_transcript_api(video_id, pref_lang)
     if text:
-        logger.info(f"[{video_id}] ✓ Transcript obtained via youtube-transcript-api ({len(text)} chars)")
+        logger.info(
+            f"[{video_id}] ✓ Transcript obtained via youtube-transcript-api ({len(text)} chars)"
+        )
         return text, TRANSCRIPT_METHOD_API
 
     # Need audio for Tier 2 and 3
@@ -45,20 +51,51 @@ def extract_transcript(video_id: str, video_url: str, config: dict) -> Tuple[str
     if audio_path:
         logger.info(f"[{video_id}] Tier 2: Trying Gemini API transcription...")
         from audio_transcriber import transcribe_with_gemini
+
         text = transcribe_with_gemini(audio_path, config)
         if text:
             _cleanup_audio(audio_path)
-            logger.info(f"[{video_id}] ✓ Transcript obtained via Gemini ({len(text)} chars)")
+            logger.info(
+                f"[{video_id}] ✓ Transcript obtained via Gemini ({len(text)} chars)"
+            )
             return text, TRANSCRIPT_METHOD_GEMINI
 
-    # ── Tier 3: 火山引擎 ASR ──────────────────────────────────────────────────
+    # ── Tier 3: 阿里云百炼 ASR ────────────────────────────────────────────────
     if audio_path:
-        logger.info(f"[{video_id}] Tier 3: Trying 火山引擎 ASR...")
+        logger.info(f"[{video_id}] Tier 3: Trying 阿里云百炼 ASR...")
+        from audio_transcriber import transcribe_with_bailian
+
+        text = transcribe_with_bailian(audio_path, config)
+        if text:
+            _cleanup_audio(audio_path)
+            logger.info(
+                f"[{video_id}] ✓ Transcript obtained via 阿里云百炼 ASR ({len(text)} chars)"
+            )
+            return text, TRANSCRIPT_METHOD_BAILIAN
+
+    if audio_path:
+        logger.info(f"[{video_id}] Tier 4: Trying FunASR local transcription...")
+        from audio_transcriber import transcribe_with_funasr
+
+        text = transcribe_with_funasr(audio_path, config)
+        if text:
+            _cleanup_audio(audio_path)
+            logger.info(
+                f"[{video_id}] ✓ Transcript obtained via FunASR ({len(text)} chars)"
+            )
+            return text, TRANSCRIPT_METHOD_FUNASR
+
+    # ── Tier 5: 火山引擎 ASR ──────────────────────────────────────────────────
+    if audio_path:
+        logger.info(f"[{video_id}] Tier 5: Trying 火山引擎 ASR...")
         from audio_transcriber import transcribe_with_volcengine
+
         text = transcribe_with_volcengine(audio_path, config)
         _cleanup_audio(audio_path)
         if text:
-            logger.info(f"[{video_id}] ✓ Transcript obtained via 火山引擎 ASR ({len(text)} chars)")
+            logger.info(
+                f"[{video_id}] ✓ Transcript obtained via 火山引擎 ASR ({len(text)} chars)"
+            )
             return text, TRANSCRIPT_METHOD_VOLC
 
     raise RuntimeError(
@@ -77,7 +114,9 @@ def _try_transcript_api(video_id: str, pref_lang: str) -> Optional[str]:
             VideoUnavailable,
         )
     except ImportError:
-        logger.error("youtube-transcript-api not installed. Run: pip install youtube-transcript-api")
+        logger.error(
+            "youtube-transcript-api not installed. Run: pip install youtube-transcript-api"
+        )
         return None
 
     # Language priority list based on preference
@@ -130,7 +169,11 @@ def _segments_to_text(segments: list) -> str:
     """Convert transcript segments to plain text."""
     parts = []
     for seg in segments:
-        text = seg.get("text", "").strip() if isinstance(seg, dict) else getattr(seg, "text", "").strip()
+        text = (
+            seg.get("text", "").strip()
+            if isinstance(seg, dict)
+            else getattr(seg, "text", "").strip()
+        )
         if text:
             parts.append(text)
     return " ".join(parts)
@@ -138,7 +181,9 @@ def _segments_to_text(segments: list) -> str:
 
 def _download_audio(video_id: str, video_url: str, config: dict) -> Optional[str]:
     """Download audio for the video. Returns path without extension."""
-    temp_dir = config.get("transcript", {}).get("temp_audio_dir", "/tmp/youtube_monitor_audio")
+    temp_dir = config.get("transcript", {}).get(
+        "temp_audio_dir", "/tmp/youtube_monitor_audio"
+    )
     Path(temp_dir).mkdir(parents=True, exist_ok=True)
 
     output_base = str(Path(temp_dir) / video_id)
@@ -149,12 +194,15 @@ def _download_audio(video_id: str, video_url: str, config: dict) -> Optional[str
 
     logger.info(f"[{video_id}] Downloading audio...")
     from video_fetcher import download_audio
+
     audio_path = download_audio(video_url, output_base)
 
     if audio_path:
         logger.info(f"[{video_id}] Audio downloaded: {audio_path}")
     else:
-        logger.warning(f"[{video_id}] Audio download failed (ffmpeg may not be installed)")
+        logger.warning(
+            f"[{video_id}] Audio download failed (ffmpeg may not be installed)"
+        )
 
     return audio_path
 

@@ -38,6 +38,7 @@ def _log(level: str, message: str):
     # Also persist to DB
     try:
         import database as db
+
         db.add_log(level.upper(), message)
     except Exception:
         pass
@@ -60,6 +61,10 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
     report_date = date.today()
     days_back = config.get("fetch", {}).get("days_back", 1)
     max_videos = config.get("fetch", {}).get("max_videos_per_channel", 20)
+    retry_non_success = config.get("fetch", {}).get("retry_non_success", True)
+    retry_statuses = set(
+        config.get("fetch", {}).get("retry_statuses", ["no_content", "failed"])
+    )
     output_dir = config.get("output_dir", "~/youtube_monitor_reports")
 
     channels = db.get_enabled_channels()
@@ -83,7 +88,9 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
         _log("INFO", f"URL: {channel_url}")
 
         try:
-            videos = fetch_recent_videos(channel_url, days_back=days_back, max_videos=max_videos)
+            videos = fetch_recent_videos(
+                channel_url, days_back=days_back, max_videos=max_videos
+            )
         except Exception as e:
             _log("ERROR", f"Failed to fetch videos for {channel_name}: {e}")
             continue
@@ -92,17 +99,32 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
             _log("INFO", f"No new videos found for {channel_name}")
             continue
 
-        # Filter already processed videos
-        new_videos = [v for v in videos if not db.is_video_processed(v["id"])]
-        skipped = len(videos) - len(new_videos)
+        # Filter already processed videos (optionally retry non-success records)
+        status_map = db.get_video_status_map([v["id"] for v in videos])
+        new_videos = []
+        skipped = 0
+        retried = 0
+        for video in videos:
+            prev_status = status_map.get(video["id"])
+            if prev_status is None:
+                new_videos.append(video)
+                continue
+            if retry_non_success and prev_status in retry_statuses:
+                new_videos.append(video)
+                retried += 1
+                continue
+            skipped += 1
+
         if skipped:
             _log("INFO", f"Skipping {skipped} already-processed video(s)")
+        if retried:
+            _log("INFO", f"Retrying {retried} previously non-success video(s)")
 
         if not new_videos:
             _log("INFO", "All videos already processed.")
             continue
 
-        _log("INFO", f"Processing {len(new_videos)} new video(s)...")
+        _log("INFO", f"Processing {len(new_videos)} video(s)...")
 
         channel_video_results = []
         channel_docx_path = ""
@@ -114,15 +136,20 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
 
             _log("INFO", f"  ▶ {title}")
 
+            transcript = ""
             transcript_method = "no_content"
             summary_text = ""
             status = "no_content"
+            error_message = ""
 
             try:
                 transcript, transcript_method = extract_transcript(
                     video_id, video["url"], config
                 )
-                _log("INFO", f"    Transcript: {transcript_method} ({len(transcript)} chars)")
+                _log(
+                    "INFO",
+                    f"    Transcript: {transcript_method} ({len(transcript)} chars)",
+                )
                 summary_text = summarize(transcript, title, config)
                 status = "success"
                 total_success += 1
@@ -131,11 +158,13 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
             except RuntimeError as e:
                 _log("WARNING", f"    ✗ No transcript: {e}")
                 status = "no_content"
+                error_message = str(e)
                 total_failed += 1
 
             except Exception as e:
                 _log("ERROR", f"    ✗ Error: {e}")
                 status = "failed"
+                error_message = str(e)
                 total_failed += 1
 
             if progress_callback:
@@ -158,23 +187,27 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
                 comment_count=video.get("comment_count", 0),
                 thumbnail_url=video.get("thumbnail_url", ""),
                 video_url=video.get("url", ""),
-                description=video.get("description", "")[:500],
+                description=(video.get("description") or "")[:500],
                 summary=summary_text,
+                transcript_text=transcript,
+                error_message=error_message,
             )
 
-            channel_video_results.append({
-                "title": title,
-                "url": video.get("url", ""),
-                "upload_date": video.get("upload_date", ""),
-                "duration": video.get("duration", 0),
-                "view_count": video.get("view_count", 0),
-                "like_count": video.get("like_count", 0),
-                "comment_count": video.get("comment_count", 0),
-                "thumbnail_url": video.get("thumbnail_url", ""),
-                "transcript_method": transcript_method,
-                "summary": summary_text,
-                "status": status,
-            })
+            channel_video_results.append(
+                {
+                    "title": title,
+                    "url": video.get("url", ""),
+                    "upload_date": video.get("upload_date", ""),
+                    "duration": video.get("duration", 0),
+                    "view_count": video.get("view_count", 0),
+                    "like_count": video.get("like_count", 0),
+                    "comment_count": video.get("comment_count", 0),
+                    "thumbnail_url": video.get("thumbnail_url", ""),
+                    "transcript_method": transcript_method,
+                    "summary": summary_text,
+                    "status": status,
+                }
+            )
 
         # Generate DOCX report for this channel
         if channel_video_results:
@@ -189,12 +222,16 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
 
                 # Update docx_path for all videos in this batch
                 import database as db2
+
                 for v_result in channel_video_results:
                     try:
                         with db2.get_connection() as conn:
                             conn.execute(
                                 "UPDATE processed_videos SET docx_path=? WHERE video_id=?",
-                                (channel_docx_path, v_result.get("url", "").split("v=")[-1])
+                                (
+                                    channel_docx_path,
+                                    v_result.get("url", "").split("v=")[-1],
+                                ),
                             )
                     except Exception:
                         pass
@@ -203,7 +240,10 @@ def run_pipeline(config: dict, progress_callback: Optional[Callable] = None):
                 _log("ERROR", f"  Failed to generate report for {channel_name}: {e}")
 
     _log("INFO", f"{'='*50}")
-    _log("INFO", f"Pipeline complete: {total_success} succeeded, {total_failed} failed out of {total_videos} total")
+    _log(
+        "INFO",
+        f"Pipeline complete: {total_success} succeeded, {total_failed} failed out of {total_videos} total",
+    )
     _log("INFO", f"Reports saved to: {output_dir}")
 
 
@@ -230,7 +270,9 @@ def start_scheduler(config: dict):
         replace_existing=True,
     )
 
-    next_run = scheduler.get_jobs()[0].next_run_time if scheduler.get_jobs() else "unknown"
+    next_run = (
+        scheduler.get_jobs()[0].next_run_time if scheduler.get_jobs() else "unknown"
+    )
     _log("INFO", f"Scheduler started. Daily run at {schedule_time} (Asia/Shanghai)")
     _log("INFO", f"Next run: {next_run}")
 
