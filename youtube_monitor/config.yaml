@@ -1,0 +1,23 @@
+apis:
+  bailian_api_key: sk-ef485ddc449d4efc840e8ca65210e907
+  bailian_asr_model: paraformer-realtime-v2
+  deepseek_api_key: sk-a81a78223eeb4f2bacd2c983cb8c2fe8
+  gemini_api_key: AIzaSyDxtoPA_Vl4fQrS3wudO26IDKHEe1Eop2A
+  volc_access_key: ''
+  volc_app_id: ''
+  volc_cluster: volcano_asr
+  volc_secret_key: ''
+fetch:
+  days_back: 1
+  max_videos_per_channel: 20
+  retry_non_success: true
+  retry_statuses:
+  - no_content
+  - failed
+language: zh
+output_dir: C:\Users\HUAWEI\youtube_monitor_reports
+schedule_time: 08:00
+summary_language: zh
+transcript:
+  max_chars_for_summary: 12000
+  temp_audio_dir: /tmp/youtube_monitor_audio
